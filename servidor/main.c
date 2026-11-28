@@ -40,7 +40,7 @@ void handle_session(session *s, DataCenter *dc){
         if(read_all(s->req_fd, &opcode, sizeof(opcode)) != 1){
             return;
         }
-        switch(opcode){
+        switch(opcode){ //????acho que vamos acrescentar mais opcodes
             //caso seja um comando de disconnect, retorna
             case DISCONNECT:
                 return;
@@ -53,7 +53,7 @@ void handle_session(session *s, DataCenter *dc){
 
 //PLACEMENT TEMPORARIO - explicar o que faz (usar static?)
 void session_cleanup(session *s, DataCenter *dc){
-    
+
 }
 
 int main(int argc, char **argv) {
@@ -146,7 +146,7 @@ int main(int argc, char **argv) {
     //vamos apagar um fifo antigo com o mesmo nome
     unlink(reg_fifo_name);
 
-    //construir o fifo
+    //construir o fifo de registo
     if(mkfifo(reg_fifo_name, 0666) != 0){
         perror("mkfifo");
         datacenter_destroy(&dc);
@@ -245,9 +245,8 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        switch(opcode){
-            
-        }
+        //vamos atender o cliente até a sua sessão acabar
+        
 
 
     }
