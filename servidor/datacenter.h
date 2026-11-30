@@ -33,6 +33,7 @@ typedef struct VM {
   Server *server; // Server where the VM is placed.
   pid_t pid;      // PID of executable file.
   VMState state;  // State of the VM.
+  int client_id;  // id do client que fez a reserva para o list
 } VM;
 
 
@@ -90,15 +91,15 @@ typedef struct DataCenter {
 
 
 // Estrutura para controlar a fila partilhada de ficheiros entre as threads
-typedef struct {
-    char conf_files[MAX_CONF_FILES][MAX_STRING_SIZE];
-    size_t num_conf_files;
-    size_t current_index;
-    const char *input_dir;
-    DataCenter *dc;
-    pthread_mutex_t *mutex;
-    pthread_mutex_t queue_mutex;
-} ThreadPoolQueue;
+// typedef struct {
+//     char conf_files[MAX_CONF_FILES][MAX_STRING_SIZE];
+//     size_t num_conf_files;
+//     size_t current_index;
+//     const char *input_dir;
+//     DataCenter *dc;
+//     pthread_mutex_t *mutex;
+//     pthread_mutex_t queue_mutex;
+// } ThreadPoolQueue;
 
 
 /**

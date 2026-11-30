@@ -1,14 +1,12 @@
-#define MAX_STRING_SIZE 40
-#define MAX_PATH_SIZE 1024
+#ifndef CONSTANTS_H
+#define CONSTANTS_H
 
+#include "convention.h"   // tamanhos do protocolo + opcodes (pasta common)
+
+// Limites internos do servidor
 #define MAX_VM_TYPES           128
-#define MAX_VM_ID_STRING       MAX_STRING_SIZE + 4 // 4 = "_" + 3 digits
 #define MAX_HOSTED_VMS         128
-
 #define MAX_RESERVATIONS       256
-#define MAX_RESERVATIONS_ITEMS 32
 #define MAX_RESERVATION_VMS    128
-#define MAX_CONF_FILES 1024
 
-//tamanho máximo do caminho do pipe
-#define MAX_PIPE_PATH_LENGTH 40
+#endif // CONSTANTS_H

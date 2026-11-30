@@ -11,12 +11,14 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "io.h"
+#include <signal.h>
 
 // Mutex global para proteger o estado do datacenter
 pthread_mutex_t dc_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 //PLACEMENT TEMPORARIO - explicar para que serve
-typedef struct Session{
+typedef struct {
     //fifo de pedidos (de onde o servidor lê)
     int req_fd;
     //fifo de respostas (o servidor escreve)
@@ -29,8 +31,268 @@ typedef struct Session{
     char reservation_id[MAX_STRING_SIZE];
 } session;
 
+
+static int handle_define(session *s, DataCenter *dc) {
+    // ler o resto do pedido do client
+    // id(40) + input_folder(1024) + exec_path(1024) + ram + disk + cpu
+    char buf[MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
+    if (read_all(s->req_fd, buf, sizeof(buf)) != 1) {
+        return -1;
+    }
+
+    // separar os campos para uma VMType, onde vão ser postos os dados lidos
+    VMType type;
+    memset(&type, 0, sizeof(type));
+    size_t offset = 0;
+
+    memcpy(type.id, buf + offset, MAX_STRING_SIZE);
+    type.id[MAX_STRING_SIZE - 1] = '\0';
+    offset += MAX_STRING_SIZE;
+
+    memcpy(type.input_folder, buf + offset, MAX_PATH_SIZE);
+    type.input_folder[MAX_PATH_SIZE - 1] = '\0';
+    offset += MAX_PATH_SIZE;
+
+    memcpy(type.exec_path, buf + offset, MAX_PATH_SIZE);
+    type.exec_path[MAX_PATH_SIZE - 1] = '\0';
+    offset += MAX_PATH_SIZE;
+
+    memcpy(&type.required.ram, buf + offset, sizeof(size_t));
+    offset += sizeof(size_t);
+
+    memcpy(&type.required.disk, buf + offset, sizeof(size_t));
+    offset += sizeof(size_t);
+
+    memcpy(&type.required.cpu, buf + offset, sizeof(double));
+
+    // registar o tipo no data center
+    pthread_mutex_lock(&dc_mutex);
+    int ret = datacenter_define_VM(dc, &type);
+    pthread_mutex_unlock(&dc_mutex);
+
+    //responder: (char) result
+    char result;
+    if (ret == 0) {
+        result = 0;
+    } else {
+        result = 1;
+    }
+
+    if (write_all(s->resp_fd, &result, sizeof(result)) != 1) {
+        return -1;
+    }
+    return 0;
+}
+
+static int handle_reserve(session *s, DataCenter *dc){
+    //cria uma reserva local, toda a zeros onde vão ser postos os dados lidos
+    Reservation r;
+    memset(&r, 0, sizeof(r));
+
+    //parte fixa da reserva: reservation_id(40) + items_count(size_t)
+    char fixed_part[MAX_STRING_SIZE + sizeof(size_t)];
+    //caso o cliente tenha desaparecido
+    if (read_all(s->req_fd, fixed_part, sizeof(fixed_part)) != 1) {
+        return -1;            
+    }
+
+    //bytes 0-39: id da reserva
+    memcpy(r.id, fixed_part, MAX_STRING_SIZE);
+    r.id[MAX_STRING_SIZE - 1] = '\0';
+
+    //bytes 40-47: número de itens
+    memcpy(&r.items_count, fixed_part + MAX_STRING_SIZE, sizeof(size_t));
+
+    //ver se o número de itens está entre 1 e 32 - MAX_RESERVATION_ITEMS
+    if(r.items_count == 0 || r.items_count > MAX_RESERVATIONS_ITEMS){
+        return -1;
+    }
+
+    //para cada item, ler os itens um de cada vez, separando-os em vm_type_id, amount e server_id
+    for(size_t i = 0; i < r.items_count; i++){
+        //lê cada item: vm_type_id(40) + amount(size_t) + server_id(size_t)
+        char item[MAX_STRING_SIZE + 2 * sizeof(size_t)];
+        //se o read_all der erro
+        if (read_all(s->req_fd, item, sizeof(item)) != 1) {
+            return -1;
+        }
+
+        size_t offset = 0;
+
+        //tipo de VM - vm_type_id
+        memcpy(r.items[i].vm_type_id, item + offset, MAX_STRING_SIZE);
+        r.items[i].vm_type_id[MAX_STRING_SIZE - 1] = '\0';
+        offset += MAX_STRING_SIZE;
+
+        //quantidade - amount
+        memcpy(&r.items[i].amount, item + offset, sizeof(size_t));
+        offset += sizeof(size_t);
+
+        //servidor - server_id
+        memcpy(&r.items[i].server_id, item + offset, sizeof(size_t));
+    }
+
+    //se esta sessão já fez uma reserva com sucesso, não pode tentar outra
+    int ret = 1;
+    if(s -> has_reservation == 0){
+        pthread_mutex_lock(&dc_mutex);
+
+        //libertar recursos de VMs que já terminaram, antes de reservar
+        reap_finished_vms(dc);
+
+        //tentar reservar
+        ret = datacenter_reserve(dc, &r);
+
+        //se a reserva foi feita com sucesso - a funcao devolveu 0
+        if(ret == 0){
+            //se as VMs pertencem a este cliente, guarda o seu id em cada VM criada
+            for(size_t j = 0; j < r.num_vms; j++){
+                r.vms[j] -> client_id = (int) s -> client_id;
+            }
+            //guarda esta reserva na sessão (com os dados desta sessão)
+            s -> has_reservation = 1;
+            strcpy(s->reservation_id, r.id);
+        }
+        pthread_mutex_unlock(&dc_mutex);
+    }
+    //responder
+    char result;
+    if (ret == 0) {
+        result = 0;
+    } 
+    else {
+        result = 1;
+    }
+    if(write_all(s->resp_fd, &result, sizeof(result)) != 1) {
+        return -1;
+    }
+    return 0;
+}
+
+static int handle_run(session *s, DataCenter *dc){
+    //lê o id da reserva (40 bytes)
+    char id[MAX_STRING_SIZE];
+        //se o read_all der erro
+        if (read_all(s->req_fd, id, sizeof(id)) != 1) {
+            // o client desapareceu
+            return -1;
+        }
+        id[MAX_STRING_SIZE - 1] = '\0';
+
+        //como vai alterar o datacenter: bloqueia o data center e VMS terminadas
+        pthread_mutex_lock(&dc_mutex);
+        reap_finished_vms(dc);
+
+        // confirma que a reserva existe e está PENDING
+        //arrancar as VMs 
+        int ret = datacenter_execute(dc, id);
+        
+        pthread_mutex_unlock(&dc_mutex);
+
+        //resposta ao client
+        char result;
+        if (ret == 0) {
+            result = 0;
+        } else {
+            result = 1;
+        }
+
+        if (write_all(s->resp_fd, &result, sizeof(result)) != 1) {
+            return -1;
+        }
+    return 0;
+}
+
+static int handle_list(session *s, DataCenter *dc) {
+    //bytes que cada VM ocupa na resposta:
+    //vm_id(44) + vm_type_id(40) + client_id(int) + server_id(size_t) + vm_state(1)
+    size_t entry_size = MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + 1;
+
+    // bloqueio do data center
+    pthread_mutex_lock(&dc_mutex);
+    // garante que as VMS que terminaram não aparecem na lista
+    reap_finished_vms(dc);
+
+    // contagem das VMS
+    size_t num_vms = 0;
+    for (size_t i = 0; i < dc->num_servers; i++) {
+        // registar o num de VMS em num_vms
+        num_vms += dc->servers[i].num_hosted_vms;
+    }
+
+    // alocar a resposta da dinâmica
+    size_t total = 1 + sizeof(size_t) + num_vms * entry_size;
+    char *resp = calloc(1, total);
+
+    
+    // caso se o calloc der erro
+    if (resp == NULL) {
+        pthread_mutex_unlock(&dc_mutex);
+
+        char err[1 + sizeof(size_t)];
+        memset(err, 0, sizeof(err));
+        err[0] = 1;                  
+
+        if (write_all(s->resp_fd, err, sizeof(err)) != 1) {
+            return -1;
+        }
+        return 0;
+    }
+
+    //preencher agora o result e o num_vms
+    size_t offset = 0;
+
+    //result = 0 (sucesso)
+    resp[offset] = 0;
+    offset += 1;
+
+    //num_vms
+    memcpy(resp + offset, &num_vms, sizeof(size_t));
+    offset += sizeof(size_t);
+
+    //agora preencher cada VM para um total de num_vms
+    for(size_t i = 0; i < dc->num_servers; i++){
+        //só preencher as hosted_vms
+        for (size_t j = 0; j < dc->servers[i].num_hosted_vms; j++){
+            
+            //tratar da vm em causa
+            VM *vm = dc->servers[i].hosted_vms[j];
+
+            //vm_id (44 bytes): copia o texto, o resto já está a '\0'
+            memcpy(resp + offset, vm->id, strlen(vm->id));
+            offset += MAX_VM_ID_STRING;
+
+            //vm_type_id (40 bytes)
+            memcpy(resp + offset, vm->type->id, strlen(vm->type->id));
+            offset += MAX_STRING_SIZE;
+
+            //client_id (int)
+            memcpy(resp + offset, &vm->client_id, sizeof(int));
+            offset += sizeof(int);
+
+            //server_id (size_t)
+            memcpy(resp + offset, &vm->server->id, sizeof(size_t));
+            offset += sizeof(size_t);
+
+            //vm_state (1 byte)
+            resp[offset] = (char) vm->state;
+            offset += 1;
+        }
+    }
+    pthread_mutex_unlock(&dc_mutex);
+    int write_int = write_all(s->resp_fd, resp, total);
+    //libertar sempre, mesmo que a escrita falhe
+    free(resp);                         
+
+    if (write_int != 1) {
+        return -1;
+    }
+    return 0;
+}
+
+
 //PLACEMENT TEMPORARIO - explicar o que faz
-void handle_session(session *s, DataCenter *dc){
+static void handle_session(session *s, DataCenter *dc){
     //ciclo infinito, pois o cliente pode enviar os pedidos que quiser
     while(1){
         char opcode;
@@ -40,7 +302,19 @@ void handle_session(session *s, DataCenter *dc){
         if(read_all(s->req_fd, &opcode, sizeof(opcode)) != 1){
             return;
         }
-        switch(opcode){ //????acho que vamos acrescentar mais opcodes
+        switch(opcode){
+            case DEFINE:
+                if (handle_define(s, dc) != 0) return;
+                break;
+            case RESERVE:
+                if (handle_reserve(s, dc) != 0) return;
+                break;
+            case EXE:
+                if (handle_run(s, dc) != 0) return;
+                break;
+            case LIST:
+                if (handle_list(s, dc) != 0) return;
+                break;
             //caso seja um comando de disconnect, retorna
             case DISCONNECT:
                 return;
@@ -52,11 +326,48 @@ void handle_session(session *s, DataCenter *dc){
 }
 
 //PLACEMENT TEMPORARIO - explicar o que faz (usar static?)
-void session_cleanup(session *s, DataCenter *dc){
+static void session_cleanup(session *s, DataCenter *dc){
 
+    //caso haja uma reserva feita com sucesso
+    if (s->has_reservation){
+        pthread_mutex_lock(&dc_mutex);
+
+        //secção crítica - alterar elementos do data_center
+        //percorrer todas as reservas para encontrar a reserva com o id pretendido
+        for (size_t i = 0; i < dc->num_reservations; i++){
+
+            Reservation *res = &dc->reservations[i];
+            //caso o id seja encontrado
+            if (strcmp(res->id, s->reservation_id) == 0){
+                //e caso o estado seja RES_STATE_PENDING
+                if (res->state == RES_STATE_PENDING){
+                    //apaga a reserva
+                    reservation_destroy(dc, res);
+                }
+                break;
+            }
+        }
+        pthread_mutex_unlock(&dc_mutex);
+    }
+    
+    //fechar o fifo de pedidos
+    if(s -> req_fd != -1){
+        close(s -> req_fd);
+    }
+    //fechar o fifo de respostas
+        if (s->resp_fd != -1) {
+        close(s->resp_fd);
+    }
+    //repor o estado das variáveis
+    s->req_fd = -1;
+    s->resp_fd = -1;
+    s->has_reservation = 0;
 }
 
 int main(int argc, char **argv) {
+
+    //ignora o SIGPIPE, se a sessão do client terminar, evitando terminar o processo
+    signal(SIGPIPE, SIG_IGN);
     if (argc != 8) {
         fprintf(stderr, "Usage: %s <servers> <ram> <disk> <cpus> <host_cores> <max_clients> <reg_fifo_name>\n", argv[0]);
         return 1;
@@ -244,6 +555,18 @@ int main(int argc, char **argv) {
             //o servidor continua a atender outros clientes, n retorna 1 (não para)
             continue;
         }
+
+        //atender o cliente até a sessão acabar
+        session s;
+        memset(&s, 0, sizeof(s));
+        s.req_fd = req_fd;
+        s.resp_fd = resp_fd;
+        s.client_id = client_id;
+
+        //fica aqui até o cliente fazer disconnect 
+        handle_session(&s, &dc);
+        //fecha os fifos deste cliente
+        session_cleanup(&s, &dc);
 
         //vamos atender o cliente até a sua sessão acabar
         
