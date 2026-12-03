@@ -70,6 +70,7 @@ typedef struct Reservation {
     size_t num_vms;                                 // Number of VMs in this reservation.
     size_t running_vms;                           
     ReservationState state;                         // State of the reservation.
+    unsigned int timeout;                           //duração máxima durante o qual as VMs associadas a esta reserva podem se executar
 } Reservation;
 
 #endif // COMMON_H

@@ -72,6 +72,9 @@ typedef struct Reservation {
 	VM *vms[MAX_RESERVATION_VMS];                   // List of VMs in this reservation.
 	size_t num_vms;                                 // Number of VMs in this reservation.
 	ReservationState state;                         // State of the reservation.
+
+    unsigned int timeout;   //quando se faz a reserva, tem de se saber o tempo de execução da VM
+    pid_t client_pid; //tem de se saber o pid do cliente para se mandar os sinais
 } Reservation;
 
 

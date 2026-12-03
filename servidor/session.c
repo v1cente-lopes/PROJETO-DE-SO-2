@@ -10,6 +10,97 @@
 
 #include "datacenter_utils.h"
 #include "io.h"
+#include <time.h>
+#include <signal.h>
+
+//estrutura com os dados para a thread do timeout
+typedef struct{
+    DataCenter *dc;
+    char res_id[MAX_STRING_SIZE];
+    unsigned int timeout;
+    pid_t client_pid;
+} TimeoutInfo;
+
+//procurar uma reserva em execução pelo seu id
+static Reservation *find_running_reservation(DataCenter *dc, const char *id) {
+    for (size_t i = 0; i < dc->num_reservations; i++) {
+        Reservation *res = &dc->reservations[i];
+        if (strcmp(res->id, id) == 0 && res->state == RES_STATE_RUNNING)
+            return res;
+    }
+    return NULL;
+}
+
+//encontrada a reserva, percorremos as vms e mandamos o sinal
+void send_SIGNAL(Reservation *res, int sig){
+    for(size_t i =  0; i < res -> num_vms; i++){
+        VM *vm = res -> vms[i];
+        //percorre todas as vms numa reserva desde que tenham o estado RUNNIGN e o pid seja maior
+        if(vm -> state == VM_STATE_RUNNING && vm -> pid > 0){
+            //manda o SIGTERM ou o SIGKILL ao grupo de processos de pid - pid
+            kill(-vm -> pid, sig);
+        }
+    }
+}
+
+//dorme durante timeout segundos (tempo máximo, em q uma VM se deveria executar)
+//quando acorda, e se a VM da reserva estiver a correr, manda SIGTERM
+//se não terminar após 2s manda SIGKILL e envia o SIGUSR1 ao cliente
+static void *timeout_thread(void *arg){
+    TimeoutInfo *info = (TimeoutInfo *)arg;
+
+    //dorme o tempo máximo
+    struct timespec time = { .tv_sec = (time_t) info -> timeout, .tv_nsec = 0};
+    while(nanosleep(&time, &time) == -1){}
+
+    //vamos mexer numa reserva (pertence ao datacenter, portanto bloqueamo-lo)
+    pthread_mutex_lock(&dc_mutex);
+    reap_finished_vms(info -> dc);
+    Reservation *res = find_running_reservation(info -> dc, info -> res_id);
+    
+    //se a reserva terminou sozinha, não faz nada
+    if(res == NULL){
+        pthread_mutex_unlock(&dc_mutex);
+        free(info);
+        return NULL;
+    }
+
+    //se a reserva está a correr (o tempo excedeu o máximo) vai lhe enviar SIGTERM
+    //guardamos o client_pid
+    pid_t client_pid = res -> client_pid;
+    //mandar SIGTERM
+    send_SIGNAL(res, SIGTERM);
+    pthread_mutex_unlock(&dc_mutex);
+
+    //esperar 2 segundos
+    sleep(2);
+
+    //se, após os dois segundos, encontrarmos alguma VM a correr
+    //bloqueamos o datacenter
+    pthread_mutex_lock(&dc_mutex);
+    reap_finished_vms(info->dc);
+    res = find_running_reservation(info -> dc, info -> res_id);
+    //se a reserva tiver VM a correr, envia SIGKILL
+    if (res != NULL) {
+        send_SIGNAL(res, SIGKILL);
+    }
+    pthread_mutex_unlock(&dc_mutex);
+
+    //dá um instante para o SIGKILL fazer efeito e recolhe as VMs
+    sleep(1);
+    //bloqueia o datacenter - trata (recolhe) das VMs que acabaram
+    pthread_mutex_lock(&dc_mutex);
+    reap_finished_vms(info->dc);
+    pthread_mutex_unlock(&dc_mutex);
+
+    //notificamos o cliente, quando as VMs estiverem mortas - client_pid > 0
+    if(client_pid > 0){
+        kill(client_pid, SIGUSR1);
+    }
+    free(info);
+    return NULL;
+}
+
 
 pthread_mutex_t dc_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -27,6 +118,8 @@ typedef struct {
     int has_reservation;
     //o id dessa reserva
     char reservation_id[MAX_STRING_SIZE];
+    //o pid do cliente
+    pid_t client_pid;
 } session;
 
 // buffer produtor-consumidor de pedidos de connect
@@ -48,8 +141,6 @@ pthread_cond_t not_empty = PTHREAD_COND_INITIALIZER;
 //anfitriã tem de esperar - sem lugares
 
 pthread_cond_t free_slots = PTHREAD_COND_INITIALIZER;
-
-
 
 int handle_define(session *s, DataCenter *dc) {
     // ler o resto do pedido do client
@@ -109,7 +200,7 @@ int handle_reserve(session *s, DataCenter *dc){
     memset(&r, 0, sizeof(r));
 
     //parte fixa da reserva: reservation_id(40) + items_count(size_t)
-    char fixed_part[MAX_STRING_SIZE + sizeof(size_t)];
+    char fixed_part[MAX_STRING_SIZE + sizeof(size_t) + sizeof(unsigned int)];
     //caso o cliente tenha desaparecido
     if (read_all(s->req_fd, fixed_part, sizeof(fixed_part)) != 1) {
         return -1;            
@@ -119,8 +210,14 @@ int handle_reserve(session *s, DataCenter *dc){
     memcpy(r.id, fixed_part, MAX_STRING_SIZE);
     r.id[MAX_STRING_SIZE - 1] = '\0';
 
-    //bytes 40-47: número de itens
+    //bytes 40-43: timeout
+    memcpy(&r.timeout, fixed_part + MAX_STRING_SIZE, sizeof(unsigned int));
+
+    //bytes 44-51: número de itens
     memcpy(&r.items_count, fixed_part + MAX_STRING_SIZE, sizeof(size_t));
+
+    //guardar o dono da reserva para o SIGUSR1
+    r.client_pid = s -> client_pid;
 
     //ver se o número de itens está entre 1 e 32 - MAX_RESERVATION_ITEMS
     if(r.items_count == 0 || r.items_count > MAX_RESERVATIONS_ITEMS){
@@ -434,6 +531,7 @@ void serve_client(RequestConnect *req, DataCenter *dc){
         s.req_fd = req_fd;
         s.resp_fd = resp_fd;
         s.client_id = req -> client_id;
+        s.client_pid = req -> client_pid;
 
         //fica aqui até o cliente fazer disconnect 
         handle_session(&s, dc);

@@ -91,7 +91,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
     //montar a mensagem de pedido de conexão:
     //campos: 1 byte opcode + 40(req_pipe) + 40(resp_pipe) + 4(byte de id de cliente)
-    char message[85];
+    char message[89];
     
     //inicia o array a 0
     memset(message, 0, sizeof(message));
@@ -111,6 +111,11 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
     //bytes 81-84: o id do cliente, client_id
     memcpy(message + offset, &client_id, sizeof(client_id));
+    offset += sizeof(client_id);
+
+    //bytes 85-88: o pid do cliente
+    pid_t client_pid = getpid();
+    memcpy(message + offset, &client_pid, sizeof(client_pid));
 
     //write_all escreve no pipe de registo do servidor, a mensagem do cliente
     if(write_all(fd_server, message, sizeof(message)) != 1){
@@ -298,7 +303,7 @@ int cloudIst_reserve(Reservation reservation) {
 
     //montar a mensagem de reserve, e o tamanho de bytes
     //OPCODE(1) + id(40) + items_count(size_t) + vm_type_id(40) + amount(size_t) + server_id(size_t)
-    char message[1841];
+    char message[1845];
     
     //inicia o array a 0
     memset(message, 0, sizeof(message));
@@ -312,12 +317,17 @@ int cloudIst_reserve(Reservation reservation) {
     memcpy(message + offset, reservation.id, strlen(reservation.id));
     offset += MAX_STRING_SIZE;
 
-    //bytes 41-1065: o tamanho do items_count
+    //41-45: o timeout 
+    memcpy(message + offset, &reservation.timeout, sizeof(unsigned int));
+    offset += sizeof(unsigned int);
+
+
+    //bytes 45-1068: o tamanho do items_count - número de itens
     memcpy(message + offset, &reservation.items_count, sizeof(size_t));
     offset += sizeof(size_t);
 
     for(size_t i = 0; i < reservation.items_count; i++){
-        //bytes 1066-2089: o tamanho do vm_type_id, por cada item
+        //bytes 1069-2093: o tamanho do vm_type_id, por cada item
         memcpy(message + offset, reservation.items[i].vm_type_id, strlen(reservation.items[i].vm_type_id));
         offset += MAX_STRING_SIZE;
 

@@ -5,11 +5,14 @@
 #include "datacenter.h"
 #include "constants.h"
 
+#include <sys/types.h>
+
 // um pedido de connect já lido do FIFO de registo, à espera de uma trabalhadora
 typedef struct {
     char req_path[MAX_PIPE_PATH_LENGTH];
     char resp_path[MAX_PIPE_PATH_LENGTH]; 
     unsigned int client_id;
+    pid_t client_pid;
 } RequestConnect;
 
 /**

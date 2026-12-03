@@ -263,6 +263,10 @@ void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path,
 										const char *cpulimit_str) {
 	struct rlimit lim;
 
+	//permite matar o cpulimit e a VM de uma só vez pois cria um novo grupo de processos
+	if (setpgid(0,0) != 0)
+		_exit(1);
+
 	// limitação do RAM convertendo GB para bytes
 	lim.rlim_cur = (rlim_t)vm->type->required.ram << 30;
 	lim.rlim_max = lim.rlim_cur;
@@ -351,6 +355,8 @@ int spawn_all_vms(DataCenter *dc, Reservation *res) {
             exit(1); 
         }
 
+		//para evitar a corrida entre o fork e o setpgid do filho
+		setpgid(pid, pid);
         // processo pai - regista o PID do filho e atualiza estado da VM
         vm->pid = pid;
         vm->state = VM_STATE_RUNNING;

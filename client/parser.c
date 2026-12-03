@@ -390,6 +390,16 @@ size_t parse_reserve(int fd, Reservation *reservation, size_t max_pairs){
     return 0;
   }
 
+  //Parse TIMEOUT
+  size_t timeout_tmp;
+  //verifica que o timeout é seguido de um espaço e que cabe num unsigned int antes de o converter
+  if(read_size_t(fd, &timeout_tmp, &delimiter) != 0 || delimiter != ' ' || timeout_tmp > UINT_MAX){
+    cleanup(fd, delimiter);
+    return 0;
+  }
+  //conversão para o unsigned int
+  tmp.timeout = (unsigned int) timeout_tmp;
+
   // Parse VM type and Number of VMs being reserved pairs.
   tmp.items_count = 0;
   while(tmp.items_count < max_pairs){
@@ -496,7 +506,7 @@ void parse_cmd(int fd, ParsedCommand* cmd) {
         " > D <TIPO_VM> <DIR_INPUTS> <CAMINHO_EXEC> <RAM> <DISCO> <VCPU>\n"
         "    Define a VM type and its required resources.\n"
         "\n"
-        " > R <ID_RESERVA> [<TIPO_VM> <QTD> <ID_SERVIDOR>]+\n"
+        " > R <ID_RESERVA> <TIMEOUT> [<TIPO_VM> <QTD> <ID_SERVIDOR>]+\n"
         "    Reserve one or more VMs on the specified servers.\n"    
         "\n"
         " > A <ID_RESERVA>\n"

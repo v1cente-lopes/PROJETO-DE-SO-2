@@ -144,8 +144,8 @@ int main(int argc, char **argv) {
             continue;
         }
         //ler os 84 bytes (a seguir ao opcode) do pedido de connect para um buffer
-        //req_path(40) + resp_path(40) + client_id(unsigned int)(4)
-        char connect_req[2 * MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)];
+        //req_path(40) + resp_path(40) + client_id(unsigned int)(4) + client_pid
+        char connect_req[2 * MAX_PIPE_PATH_LENGTH + sizeof(unsigned int) + sizeof(pid_t)];
         if(read_all(fd_register, connect_req, sizeof(connect_req)) != 1){
             continue;
         }
@@ -168,6 +168,12 @@ int main(int argc, char **argv) {
 
         //id do cliente - client_id
         memcpy(&req.client_id, connect_req + offset, sizeof(unsigned int));
+        offset += sizeof(unsigned int);
+
+
+        //pid do cliente - client_pid
+        memcpy(&req.client_pid, connect_req + offset, sizeof(pid_t));
+
 
         //entregar o pedido a uma trabalhadora
         sessions_submit(&req);
