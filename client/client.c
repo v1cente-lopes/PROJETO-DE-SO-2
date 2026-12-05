@@ -12,6 +12,19 @@
 
 void run_commands(int);
 
+//recebido o sinal SIGUSR1, o processo cliente tem de tratar disso
+static void sigusr1_handler(int sig){
+    (void) sig;
+    //mensagem que notifica o cliente sobre a terminação das VMs
+    const char *termination_message = "The VMs were terminated by the server - Reservation timed out.\n";
+    //escreve a mensagem de terminação no stderr
+    int w = (int) write(STDERR_FILENO, termination_message, sizeof(termination_message) - 1);
+    (void) w;
+    //disconecta o cliente
+    cloudIst_disconnect();
+    _exit(1);
+}
+
 int main(int argc, char **argv){
     if (argc != 5 && argc != 6) {
         fprintf(stderr, "Usage: %s <client_id> <request_pipe_path> <response_pipe_path> <register_pipe_path> [.conf_file]\n", argv[0]);
@@ -47,9 +60,23 @@ int main(int argc, char **argv){
     }
     client_id = (unsigned int) parsed_long;
     
+    //corre o handler quando chega SIGUSR1
+    struct sigaction sa;
+    //pôr todos os campos a 0 para não ficar com lixo na memória
+    memset(&sa, 0, sizeof(sa));
+    //define o novo comportamento do handler do sa
+    sa.sa_handler = sigusr1_handler;
+    sigemptyset(&sa.sa_mask);
+    //regista o handler para o SIGUSR1
+    if(sigaction(SIGUSR1, &sa, NULL) != 0){
+        perror("sigaction");
+        return 1;
+    }
+
     if (cloudIst_connect(req_pipe_path, resp_pipe_path, register_pipe_path, client_id)) {
         return 1;
     }
+
 
     run_commands(input_fd);
 

@@ -13,6 +13,12 @@
 #include <time.h>
 #include <signal.h>
 
+
+pthread_mutex_t dc_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+//mutex do buffer
+pthread_mutex_t buf_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 //estrutura com os dados para a thread do timeout
 typedef struct{
     DataCenter *dc;
@@ -101,11 +107,33 @@ static void *timeout_thread(void *arg){
     return NULL;
 }
 
+//função que lança a timeout_thread
+//recebe o id da reserva, lê o timeout e o PID dela e preenche TimeoutArgs, e depois cria a thread
+static void launch_timeout_thread(DataCenter *dc, const char *id){
+    Reservation *res = find_running_reservation(dc, id);
+    if(res == NULL){
+        return;
+    }
+    TimeoutInfo *info = malloc(sizeof(TimeoutInfo));
+    //se o malloc falhar
+    if(info == NULL){
+        return;
+    }
+    //preencher os argumentos da timeout thread
+    info -> dc = dc;
+    strncpy(info -> res_id, id, MAX_STRING_SIZE - 1);
+    info -> res_id[MAX_STRING_SIZE - 1] = '\0';
+    info -> timeout = res -> timeout;
+    info -> client_pid = res -> client_pid;
 
-pthread_mutex_t dc_mutex = PTHREAD_MUTEX_INITIALIZER;
+    pthread_t tid;
+    //lança a thread de timeout com a informação da reserva, necessária para a thread funcionar
+    if(pthread_create(&tid, NULL, timeout_thread, info) != 0){
+        //a thread liberta os seus recursos sozinha, caso a criação da thread falhe
+        pthread_detach(tid);
+    }
+}
 
-//mutex do buffer
-pthread_mutex_t buf_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct {
     //fifo de pedidos (de onde o servidor lê)
@@ -141,6 +169,7 @@ pthread_cond_t not_empty = PTHREAD_COND_INITIALIZER;
 //anfitriã tem de esperar - sem lugares
 
 pthread_cond_t free_slots = PTHREAD_COND_INITIALIZER;
+
 
 int handle_define(session *s, DataCenter *dc) {
     // ler o resto do pedido do client
@@ -297,11 +326,17 @@ int handle_run(session *s, DataCenter *dc){
 
         //como vai alterar o datacenter: bloqueia o data center e VMS terminadas
         pthread_mutex_lock(&dc_mutex);
+        //trata das vms terminadas
         reap_finished_vms(dc);
 
         // confirma que a reserva existe e está PENDING
         //arrancar as VMs 
         int ret = datacenter_execute(dc, id);
+        if(ret == 0){
+            //chama a timeout_thread, só se o execute correu bem (se as VMs tiverem-se a executar)
+            //dentro do mutex porque consultamos reservas - vigia o timeout desta reserva
+            launch_timeout_thread(dc, id);
+        }        
         
         pthread_mutex_unlock(&dc_mutex);
 
@@ -459,6 +494,12 @@ void session_cleanup(session *s, DataCenter *dc){
                 }
                 break;
             }
+            //quando o cliente se desliga, o servidor apaga a info dele mas mantém as reservas em execução
+            else{
+                //serve para mais à frente, o pid ser 0 faz com que não se envie sinal a ninguém
+                res -> client_pid = 0;
+            }
+            break;
         }
         pthread_mutex_unlock(&dc_mutex);
     }
