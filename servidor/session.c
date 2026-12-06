@@ -77,10 +77,12 @@ void send_SIGNAL(Reservation *res, int sig){
     for(size_t i =  0; i < res -> num_vms; i++){
         VM *vm = res -> vms[i];
         //percorre todas as vms numa reserva desde que tenham o estado RUNNIGN e o pid seja maior
-        if(vm -> state == VM_STATE_RUNNING && vm -> pid > 0){
+        if (vm != NULL && vm->state == VM_STATE_RUNNING && vm->pid > 0){
             //manda o SIGTERM ou o SIGKILL ao grupo de processos de pid - pid
-            kill(-vm -> pid, sig);
+            if (kill(-vm->pid, sig) == -1) {
+                kill(vm->pid, sig);
         }
+    }
     }
 }
 
@@ -133,6 +135,7 @@ static void *timeout_thread(void *arg){
     pthread_mutex_lock(&dc_mutex);
     reap_finished_vms(info->dc);
     pthread_mutex_unlock(&dc_mutex);
+    
 
     //notificamos o cliente, quando as VMs estiverem mortas - client_pid > 0
     if(client_pid > 0){
@@ -358,34 +361,33 @@ int handle_run(session *s, DataCenter *dc){
 }
 
 int handle_list(session *s, DataCenter *dc) {
-    //bytes que cada VM ocupa na resposta:
-    //vm_id(44) + vm_type_id(40) + client_id(int) + server_id(size_t) + vm_state(1)
+    // bytes que cada VM ocupa na resposta:
+    // vm_id(44) + vm_type_id(40) + client_id(int) + server_id(size_t) + vm_state(1)
     size_t entry_size = MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + 1;
 
-    // bloqueio do data center
     pthread_mutex_lock(&dc_mutex);
-    // garante que as VMS que terminaram não aparecem na lista
     reap_finished_vms(dc);
 
-    // contagem das VMS
+    //Contar apenas as VMs pertencentes ao cliente desta sessão
     size_t num_vms = 0;
     for (size_t i = 0; i < dc->num_servers; i++) {
-        // registar o num de VMS em num_vms
-        num_vms += dc->servers[i].num_hosted_vms;
+        for (size_t j = 0; j < dc->servers[i].num_hosted_vms; j++) {
+            VM *vm = dc->servers[i].hosted_vms[j];
+            if (vm != NULL && vm->client_id == (int)s->client_id) {
+                num_vms++;
+            }
+        }
     }
 
-    // alocar a resposta da dinâmica
     size_t total = 1 + sizeof(size_t) + num_vms * entry_size;
     char *resp = calloc(1, total);
 
-    
-    // caso se o calloc der erro
     if (resp == NULL) {
         pthread_mutex_unlock(&dc_mutex);
 
         char err[1 + sizeof(size_t)];
         memset(err, 0, sizeof(err));
-        err[0] = 1;                  
+        err[0] = 1;
 
         if (write_all(s->resp_fd, err, sizeof(err)) != 1) {
             return -1;
@@ -393,50 +395,49 @@ int handle_list(session *s, DataCenter *dc) {
         return 0;
     }
 
-    //preencher agora o result e o num_vms
     size_t offset = 0;
-
-    //result = 0 (sucesso)
     resp[offset] = 0;
     offset += 1;
 
-    //num_vms
     memcpy(resp + offset, &num_vms, sizeof(size_t));
     offset += sizeof(size_t);
 
-    //agora preencher cada VM para um total de num_vms
-    for(size_t i = 0; i < dc->num_servers; i++){
-        //só preencher as hosted_vms
-        for (size_t j = 0; j < dc->servers[i].num_hosted_vms; j++){
-            
-            //tratar da vm em causa
+    // 2. Preencher apenas as VMs do próprio cliente
+    for (size_t i = 0; i < dc->num_servers; i++) {
+        for (size_t j = 0; j < dc->servers[i].num_hosted_vms; j++) {
             VM *vm = dc->servers[i].hosted_vms[j];
+            if (vm == NULL || vm->client_id != (int)s->client_id) {
+                continue;
+            }
 
-            //vm_id (44 bytes): copia o texto, o resto já está a '\0'
-            memcpy(resp + offset, vm->id, strlen(vm->id));
+            // vm_id (44 bytes)
+            size_t vm_id_len = strnlen(vm->id, MAX_VM_ID_STRING - 1);
+            memcpy(resp + offset, vm->id, vm_id_len);
             offset += MAX_VM_ID_STRING;
 
-            //vm_type_id (40 bytes)
-            memcpy(resp + offset, vm->type->id, strlen(vm->type->id));
+            // vm_type_id (40 bytes)
+            size_t type_id_len = strnlen(vm->type->id, MAX_STRING_SIZE - 1);
+            memcpy(resp + offset, vm->type->id, type_id_len);
             offset += MAX_STRING_SIZE;
 
-            //client_id (int)
+            // client_id (int)
             memcpy(resp + offset, &vm->client_id, sizeof(int));
             offset += sizeof(int);
 
-            //server_id (size_t)
+            // server_id (size_t)
             memcpy(resp + offset, &vm->server->id, sizeof(size_t));
             offset += sizeof(size_t);
 
-            //vm_state (1 byte)
-            resp[offset] = (char) vm->state;
+            // vm_state (1 byte)
+            resp[offset] = (char)vm->state;
             offset += 1;
         }
     }
+
     pthread_mutex_unlock(&dc_mutex);
+
     int write_int = write_all(s->resp_fd, resp, total);
-    //libertar sempre, mesmo que a escrita falhe
-    free(resp);                         
+    free(resp);
 
     if (write_int != 1) {
         return -1;
