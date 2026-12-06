@@ -16,7 +16,7 @@ void run_commands(int);
 static void sigusr1_handler(int sig){
     (void) sig;
     //mensagem que notifica o cliente sobre a terminação das VMs
-    const char *termination_message = "The VMs were terminated by the server - Reservation timed out.\n";
+    const char termination_message[] = "The VMs were terminated by the server - Reservation timed out.\n";
     //escreve a mensagem de terminação no stderr
     int w = (int) write(STDERR_FILENO, termination_message, sizeof(termination_message) - 1);
     (void) w;
@@ -26,6 +26,9 @@ static void sigusr1_handler(int sig){
 }
 
 int main(int argc, char **argv){
+    //o cliente ignora o SIGPIPE
+    signal(SIGPIPE, SIG_IGN);
+
     if (argc != 5 && argc != 6) {
         fprintf(stderr, "Usage: %s <client_id> <request_pipe_path> <response_pipe_path> <register_pipe_path> [.conf_file]\n", argv[0]);
         return 1;

@@ -19,6 +19,41 @@ pthread_mutex_t dc_mutex = PTHREAD_MUTEX_INITIALIZER;
 //mutex do buffer
 pthread_mutex_t buf_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+typedef struct {
+    //fifo de pedidos (de onde o servidor lê)
+    int req_fd;
+    //fifo de respostas (o servidor escreve)
+    int resp_fd;
+    //id recebido do connect
+    unsigned int client_id;
+    //1 se já fez a reserva com sucesso
+    int has_reservation;
+    //o id dessa reserva
+    char reservation_id[MAX_STRING_SIZE];
+    //o pid do cliente
+    pid_t client_pid;
+} session;
+
+// buffer produtor-consumidor de pedidos de connect
+static RequestConnect *buffer = NULL;
+//número de posições do array(=max_clients)
+static size_t buf_size = 0;
+//próxima posição onde a tarefa anfitriã escreve
+static size_t buf_in = 0;
+//próxima posição onde uma tarefa trabalhadora lê
+static size_t buf_out = 0;
+//pedidos no buffer à espera de uma trabalhadora
+static size_t count = 0;
+//clientes aceites e ainda não terminados (estão no buffer e em sessão)
+static size_t slots_used = 0;
+
+
+//trabalhadoras esperam quando buffer vazio
+pthread_cond_t not_empty = PTHREAD_COND_INITIALIZER;
+//anfitriã tem de esperar - sem lugares
+
+pthread_cond_t free_slots = PTHREAD_COND_INITIALIZER;
+
 //estrutura com os dados para a thread do timeout
 typedef struct{
     DataCenter *dc;
@@ -129,46 +164,14 @@ static void launch_timeout_thread(DataCenter *dc, const char *id){
     pthread_t tid;
     //lança a thread de timeout com a informação da reserva, necessária para a thread funcionar
     if(pthread_create(&tid, NULL, timeout_thread, info) != 0){
-        //a thread liberta os seus recursos sozinha, caso a criação da thread falhe
-        pthread_detach(tid);
+        //a thread não foi criada: libertar aqui
+        free(info); 
+        return;
     }
+    //a thread liberta os seus recursos sozinha quando terminar
+    pthread_detach(tid);
 }
 
-
-typedef struct {
-    //fifo de pedidos (de onde o servidor lê)
-    int req_fd;
-    //fifo de respostas (o servidor escreve)
-    int resp_fd;
-    //id recebido do connect
-    unsigned int client_id;
-    //1 se já fez a reserva com sucesso
-    int has_reservation;
-    //o id dessa reserva
-    char reservation_id[MAX_STRING_SIZE];
-    //o pid do cliente
-    pid_t client_pid;
-} session;
-
-// buffer produtor-consumidor de pedidos de connect
-static RequestConnect *buffer = NULL;
-//número de posições do array(=max_clients)
-static size_t buf_size = 0;
-//próxima posição onde a tarefa anfitriã escreve
-static size_t buf_in = 0;
-//próxima posição onde uma tarefa trabalhadora lê
-static size_t buf_out = 0;
-//pedidos no buffer à espera de uma trabalhadora
-static size_t count = 0;
-//clientes aceites e ainda não terminados (estão no buffer e em sessão)
-static size_t slots_used = 0;
-
-
-//trabalhadoras esperam quando buffer vazio
-pthread_cond_t not_empty = PTHREAD_COND_INITIALIZER;
-//anfitriã tem de esperar - sem lugares
-
-pthread_cond_t free_slots = PTHREAD_COND_INITIALIZER;
 
 
 int handle_define(session *s, DataCenter *dc) {
@@ -243,7 +246,7 @@ int handle_reserve(session *s, DataCenter *dc){
     memcpy(&r.timeout, fixed_part + MAX_STRING_SIZE, sizeof(unsigned int));
 
     //bytes 44-51: número de itens
-    memcpy(&r.items_count, fixed_part + MAX_STRING_SIZE, sizeof(size_t));
+    memcpy(&r.items_count, fixed_part + MAX_STRING_SIZE + sizeof(unsigned int), sizeof(size_t));
 
     //guardar o dono da reserva para o SIGUSR1
     r.client_pid = s -> client_pid;
@@ -489,17 +492,17 @@ void session_cleanup(session *s, DataCenter *dc){
             if (strcmp(res->id, s->reservation_id) == 0){
                 //e caso o estado seja RES_STATE_PENDING
                 if (res->state == RES_STATE_PENDING){
-                    //apaga a reserva
+                    //apaga a reserva, se ela nunca arrancou, apaga-a
                     reservation_destroy(dc, res);
                 }
+                else{
+                    //está a correr: mantém-se mas o cliente já não existe, por isso não é para enviar o SIGUSR1 no timeout
+                    //serve para mais à frente, o pid ser 0 faz com que não se envie sinal a ninguém
+                    res -> client_pid = 0;
+                }
+                //já encontrámos a reserva do cliente: para de procurar
                 break;
             }
-            //quando o cliente se desliga, o servidor apaga a info dele mas mantém as reservas em execução
-            else{
-                //serve para mais à frente, o pid ser 0 faz com que não se envie sinal a ninguém
-                res -> client_pid = 0;
-            }
-            break;
         }
         pthread_mutex_unlock(&dc_mutex);
     }
