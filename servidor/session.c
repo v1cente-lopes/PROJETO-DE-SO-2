@@ -72,18 +72,26 @@ static Reservation *find_running_reservation(DataCenter *dc, const char *id) {
     return NULL;
 }
 
-//encontrada a reserva, percorremos as vms e mandamos o sinal
-void send_SIGNAL(Reservation *res, int sig){
+//envia o signal ao grupo de processos de cada VM a correr da reserva encontrada, no ciclo for
+size_t send_SIGNAL(Reservation *res, int sig, pid_t *pgids){
+    size_t n = 0;
     for(size_t i =  0; i < res -> num_vms; i++){
         VM *vm = res -> vms[i];
-        //percorre todas as vms numa reserva desde que tenham o estado RUNNIGN e o pid seja maior
+        //percorre todas as vms numa reserva desde que tenham o estado RUNNING e o pid seja maior
         if (vm != NULL && vm->state == VM_STATE_RUNNING && vm->pid > 0){
             //manda o SIGTERM ou o SIGKILL ao grupo de processos de pid - pid
             if (kill(-vm->pid, sig) == -1) {
                 kill(vm->pid, sig);
+            }
+            //guarda o grupo para lhe poder enviar um sinal mais tarde
+            if (pgids != NULL){
+                pgids[n] = vm->pid;
+            }
+            n++;
         }
     }
-    }
+    //devolve o número de VMs a quem enviou o sinal
+    return n;
 }
 
 //dorme durante timeout segundos (tempo máximo, em q uma VM se deveria executar)
@@ -109,38 +117,32 @@ static void *timeout_thread(void *arg){
     }
 
     //se a reserva está a correr (o tempo excedeu o máximo) vai lhe enviar SIGTERM
-    //guardamos o client_pid
+    //guardamos o client_pid para o avisar no fim
     pid_t client_pid = res -> client_pid;
-    //mandar SIGTERM
-    send_SIGNAL(res, SIGTERM);
+    //manda o SIGTERM a todas as VMs a correr, guardando o grupo de processos de cada uma
+    pid_t pgids[MAX_RESERVATION_VMS];
+    //manda o sinal às VMs para terminarem
+    size_t num_pgids = send_SIGNAL(res, SIGTERM, pgids);
     pthread_mutex_unlock(&dc_mutex);
 
-    //esperar 2 segundos
+    //dá 2 segundos às VMs para terminarem bem
     sleep(2);
 
-    //se, após os dois segundos, encontrarmos alguma VM a correr
-    //bloqueamos o datacenter
-    pthread_mutex_lock(&dc_mutex);
-    reap_finished_vms(info->dc);
-    res = find_running_reservation(info -> dc, info -> res_id);
-    //se a reserva tiver VM a correr, envia SIGKILL
-    if (res != NULL) {
-        send_SIGNAL(res, SIGKILL);
+    //aos grupos guardados, manda o SIGKILL
+    for(size_t i = 0; i < num_pgids; i++){
+        kill(-pgids[i], SIGKILL);
     }
-    pthread_mutex_unlock(&dc_mutex);
-
-    //dá um instante para o SIGKILL fazer efeito e recolhe as VMs
-    sleep(1);
-    //bloqueia o datacenter - trata (recolhe) das VMs que acabaram
+    //recolhe e trata das VMs que terminaram
     pthread_mutex_lock(&dc_mutex);
-    reap_finished_vms(info->dc);
+    reap_finished_vms(info -> dc);
     pthread_mutex_unlock(&dc_mutex);
     
-
-    //notificamos o cliente, quando as VMs estiverem mortas - client_pid > 0
+    //notifica o cliente de que as VMs foram terminadas - se ainda estiver ligado
     if(client_pid > 0){
         kill(client_pid, SIGUSR1);
     }
+
+    //liberta os dados da thread
     free(info);
     return NULL;
 }

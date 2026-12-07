@@ -133,25 +133,30 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    //fica à espera de um pedido, no loop infinito a executar o read
+        //fica à espera de um pedido, no loop infinito a executar o read
     while(1){
-        char opcode;
-        if(read_all(fd_register, &opcode, sizeof(opcode)) != 1){
-            continue;
-        }
-        //se o opcode n for o de connect
-        if(opcode != CONNECT){
-            continue;
-        }
-        //ler os 84 bytes (a seguir ao opcode) do pedido de connect para um buffer
-        //req_path(40) + resp_path(40) + client_id(unsigned int)(4) + client_pid
-        char connect_req[2 * MAX_PIPE_PATH_LENGTH + sizeof(unsigned int) + sizeof(pid_t)];
-        if(read_all(fd_register, connect_req, sizeof(connect_req)) != 1){
+        //ler a mensagem de connect inteira com um só read:
+        //opcode(1) + req_path(40) + resp_path(40) + client_id(unsigned int) + client_pid(pid_t)
+        //cada cliente envia o connect numa só escrita (< PIPE_BUF), que chega sempre inteira
+        char msg[1 + 2 * MAX_PIPE_PATH_LENGTH + sizeof(unsigned int) + sizeof(pid_t)];
+        ssize_t n = read(fd_register, msg, sizeof(msg));
+
+        //se a mensagem vier incompleta (ou com lixo), é descartada
+        //assim o servidor não fica bloqueado à espera do resto de um pedido que nunca chega
+        if(n != (ssize_t) sizeof(msg)){
             continue;
         }
 
+        //se o opcode n for o de connect
+        if(msg[0] != CONNECT){
+            continue;
+        }
+
+        //os campos do pedido começam a seguir ao opcode
+        char *connect_req = msg + 1;
+
         //vamos separar os campos do pedido para serem usados mais à frente
-        //separamos os cmapos para um RequestConnect
+        //separamos os campos para um RequestConnect
         RequestConnect req;
         memset(&req, 0, sizeof(req));
         size_t offset = 0;
@@ -170,53 +175,13 @@ int main(int argc, char **argv) {
         memcpy(&req.client_id, connect_req + offset, sizeof(unsigned int));
         offset += sizeof(unsigned int);
 
-
         //pid do cliente - client_pid
         memcpy(&req.client_pid, connect_req + offset, sizeof(pid_t));
-
 
         //entregar o pedido a uma trabalhadora
         sessions_submit(&req);
     
     }
-    //mais a frente: criar uma queue para atender os clientes de forma sequencial - n atender todos ao mm tempo
-
-//#################################################################################################################################################
-    // Configurar a fila para as worker threads
-    // static ThreadPoolQueue queue;
-    // queue.num_conf_files = num_conf_files;
-    // queue.current_index = 0;
-    // queue.input_dir = input_dir;
-    // queue.dc = &dc;
-    // queue.mutex = &dc_mutex;
-    // pthread_mutex_init(&queue.queue_mutex, NULL);
-    // for (size_t i = 0; i < num_conf_files; i++) {
-    //     strcpy(queue.conf_files[i], conf_files[i]);
-    // }
-
-    // // Criar as worker threads com base no argumento <max_threads>
-    // pthread_t *threads = malloc(max_threads * sizeof(pthread_t));
-    // if (!threads) {
-    //     perror("malloc threads");
-    //     datacenter_destroy(&dc);
-    //     return 1;
-    // }
-
-    // size_t created = 0;
-    // for (size_t i = 0; i < max_threads; i++) {
-    //     if (pthread_create(&threads[i], NULL, process_conf_file, &queue) != 0) {
-    //         perror("pthread_create");
-    //         break;
-    //     }
-    //     created++;
-    // }
-
-    /*
-    // Aguardar que todas as worker threads concluam o processamento
-    for (size_t i = 0; i < created; i++) {
-        pthread_join(threads[i], NULL);
-    }*/
-
     // Espera que as VMs ainda em execução terminem (e sejam destruídas)
     wait_for_all_vms(&dc);
 
