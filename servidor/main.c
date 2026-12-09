@@ -24,24 +24,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Usage: %s <servers> <ram> <disk> <cpus> <host_cores> <max_clients> <reg_fifo_name>\n", argv[0]);
         return 1;
     }
-    // const char *input_dir = argv[6];
-
-    // // Valida que input_dir existe e é uma diretoria
-    // if (!path_exists(input_dir)) {
-    //     fprintf(stderr, "Diretoria de entrada inválida.\n");
-    //     return 1;
-    // }
-
-    // static char conf_files[MAX_CONF_FILES][MAX_STRING_SIZE];
-    // size_t num_conf_files;
-
-    /*
-    // Obtém a lista de ficheiros .conf ordenados alfabéticamente
-    if (list_conf_files(input_dir, conf_files, &num_conf_files) != 0) {
-        fprintf(stderr, "Failed to list .conf files.\n");
-        return 1;
-    }
-    */
 
     //declaração das variáveis para guardar os argumentos de linha de comando 
     size_t servers;
@@ -80,24 +62,6 @@ int main(int argc, char **argv) {
     }
     
     dc.host_cores = host_cores;
-
-    //mkfifo do de registo e damo open para a leitura, ficamo a ler do fifo ate chegar pedido de conexao
-    //dps de processar o pedido atendemos o cliente, ou seja ver os fifos de peddo e resposta criado, e dps em vez de ler do de registo elmos do de pedido, criar uma funcao q processa cleine, q le do fifo de pedido para o de resposta
-    
-    //leitura do fifo de registo e ver se o pedido q veio do cleinte veio bem e dar parse aos fifos q veem a seguir
-
-    //1 ficheiro por cliente ou argumento opcional
-
-
-    //ler o fifo e ver se o connect veio bem, montar o fifo e processar o pedido de connect - (explorar buffer de produtor consumidor)
-    //while enquanto le do buffer / fifo com read, que se bloqueia com o read até receber um pedido de connect
-
-    //o servidor tem uma thread que processa o connect
-
-    //primeiro e mkfifo, abrir o ficheiro q ta la dentro para letirua
-
-    //1-conexao entre cliente e servidor
-    //2- mais clientes - queues e multi sessoes - com threads para o max clientes, e semaforos para as queues
 
     //verificação do nome do fifo
     if(strlen(reg_fifo_name) >= MAX_PIPE_PATH_LENGTH){
@@ -184,13 +148,6 @@ int main(int argc, char **argv) {
     }
     // Espera que as VMs ainda em execução terminem (e sejam destruídas)
     wait_for_all_vms(&dc);
-
-    // Libertar recursos e destruir mutexes
-    // free(threads);
-    // pthread_mutex_destroy(&queue.queue_mutex);
-    // pthread_mutex_destroy(&dc_mutex);
-
-//#########################################################################################################
 
     datacenter_destroy(&dc);
     return 0;
