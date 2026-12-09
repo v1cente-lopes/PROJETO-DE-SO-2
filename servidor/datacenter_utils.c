@@ -259,8 +259,7 @@ void reservation_destroy(DataCenter *dc, Reservation *reservation) {
 
 
 // configuração do ambiente e execução do processo filho da VM
-void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path,
-										const char *cpulimit_str) {
+void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path) {
 	struct rlimit lim;
 
 	//permite matar o cpulimit e a VM de uma só vez pois cria um novo grupo de processos
@@ -283,9 +282,9 @@ void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path,
 	if (chdir(vm_dir) != 0)
 		_exit(1);
 
-	// preparar args e invocar o cpu limit via execvp para restringir uso de CPU
-	char *args[] = {"cpulimit", "-q", "-f", "-l", (char *)cpulimit_str,
-									"--", (char *)exec_path, NULL};
+	// executar diretamente o programa da VM
+	char *args[] = {(char *)exec_path, NULL};
+	execv(exec_path, args);
 
 	execvp("cpulimit", args);
 	// só se o exec falhar
@@ -309,16 +308,14 @@ static void rollback_vms(Reservation *res, size_t current_i) {
 
 // percorre todas as VMs associadas a uma reserva e cria processo filho utilizando fork
 int spawn_all_vms(DataCenter *dc, Reservation *res) {
-    // cálculo do total de CPUs disponíveis no datacenter para calcular percentagem
-	// de CPU exigida por cada VM
-    double total_cpus = dc->servers[0].total.cpu * (double)dc->num_servers;
+    //o dc já não é usado, mas mantém-se para não mudar chamadas à função
+	(void)dc;
 
     for (size_t i = 0; i < res->num_vms; i++) {
         VM *vm = res->vms[i];
 
         char vm_dir[MAX_PATH_SIZE];
         char exec_path[MAX_PATH_SIZE];
-        char cpulimit_str[32];
 
         // caminho da diretoria da VM
         int n = snprintf(vm_dir, sizeof(vm_dir), "/tmp/CloudIST-59/%s/%s", res->id, vm->id);
@@ -334,10 +331,6 @@ int spawn_all_vms(DataCenter *dc, Reservation *res) {
             return 1;
         }
 
-        // cálculo da percentagem de CPU exigida pela VM
-        double cpu_pct = vm->type->required.cpu / total_cpus *(double)dc->host_cores * 100.0;
-        snprintf(cpulimit_str, sizeof(cpulimit_str), "%.2f", cpu_pct);
-
         // evita duplicação de output em buffer no processo filho após fork
         fflush(stdout); 
         pid_t pid = fork();
@@ -350,7 +343,7 @@ int spawn_all_vms(DataCenter *dc, Reservation *res) {
 
         if (pid == 0) {
             // processo filho - chama a função de configuração e exec
-            spawn_vm_child(vm, vm_dir, exec_path, cpulimit_str);
+            spawn_vm_child(vm, vm_dir, exec_path);
             // Se spawn_vm_child retornar por algum erro, o filho deve terminar
             exit(1); 
         }

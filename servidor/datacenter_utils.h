@@ -87,8 +87,7 @@ void reservation_destroy(DataCenter *dc, Reservation *reservation);
  * @param exec_path Absolute path of the executable.
  * @param cpulimit_str CPU limit (percentage) already formatted as a string.
  */
-void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path,
-                    const char *cpulimit_str);
+void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path);
 
 
 /**

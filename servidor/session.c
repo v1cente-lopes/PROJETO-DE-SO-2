@@ -375,7 +375,8 @@ int handle_list(session *s, DataCenter *dc) {
     for (size_t i = 0; i < dc->num_servers; i++) {
         for (size_t j = 0; j < dc->servers[i].num_hosted_vms; j++) {
             VM *vm = dc->servers[i].hosted_vms[j];
-            if (vm != NULL && vm->client_id == (int)s->client_id) {
+            // && vm->client_id == (int)s->client_id)
+            if (vm != NULL) {
                 num_vms++;
             }
         }
@@ -408,7 +409,8 @@ int handle_list(session *s, DataCenter *dc) {
     for (size_t i = 0; i < dc->num_servers; i++) {
         for (size_t j = 0; j < dc->servers[i].num_hosted_vms; j++) {
             VM *vm = dc->servers[i].hosted_vms[j];
-            if (vm == NULL || vm->client_id != (int)s->client_id) {
+            // || vm->client_id != (int)s->client_id)
+            if (vm == NULL) {
                 continue;
             }
 
