@@ -262,7 +262,7 @@ void reservation_destroy(DataCenter *dc, Reservation *reservation) {
 void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path) {
 	struct rlimit lim;
 
-	//permite matar o cpulimit e a VM de uma só vez pois cria um novo grupo de processos
+	//permite matar a VM e os processos que ela criar de uma só vez
 	if (setpgid(0,0) != 0)
 		_exit(1);
 
@@ -272,13 +272,13 @@ void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path) {
 	if (setrlimit(RLIMIT_AS, &lim) != 0)
 		_exit(1);
 
-	// limitação do tamanho máximo de ficheiro de escrita em GB
+	//limitação do tamanho máximo de ficheiro de escrita em GB
 	lim.rlim_cur = (rlim_t)vm->type->required.disk << 30;
 	lim.rlim_max = lim.rlim_cur;
 	if (setrlimit(RLIMIT_FSIZE, &lim) != 0)
 		_exit(1);
 
-	// mudar para a diretoria isolada da VM no sistema de ficheiros temporários
+	//mudar para a diretoria isolada da VM no sistema de ficheiros temporários
 	if (chdir(vm_dir) != 0)
 		_exit(1);
 
@@ -286,7 +286,6 @@ void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path) {
 	char *args[] = {(char *)exec_path, NULL};
 	execv(exec_path, args);
 
-	execvp("cpulimit", args);
 	// só se o exec falhar
 	_exit(1); 
 }

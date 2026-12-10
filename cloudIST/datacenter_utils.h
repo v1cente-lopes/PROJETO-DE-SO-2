@@ -79,13 +79,12 @@ void reservation_destroy(DataCenter *dc, Reservation *reservation);
 /**
  * Runs in the child process after fork(): sets the
  * resource limits (RAM, disk), changes to the VM directory and execs the
- * workload under cpulimit. Never returns. Only async-signal-safe calls are
+ * workload. Never returns. Only async-signal-safe calls are
  * used, so it is safe in a multi-threaded program.
  *
  * @param vm Pointer to the VM being spawned.
  * @param vm_dir Directory of the VM (/tmp/CloudIST/<res>/<vm>).
  * @param exec_path Absolute path of the executable.
- * @param cpulimit_str CPU limit (percentage) already formatted as a string.
  */
 void spawn_vm_child(VM *vm, const char *vm_dir, const char *exec_path);
 
