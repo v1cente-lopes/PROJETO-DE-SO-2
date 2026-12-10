@@ -194,15 +194,10 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     strcpy(req_path_global,  req_pipe_path);
     strcpy(resp_path_global, resp_pipe_path);
 
-    //TODO: create pipes and connect to the server through the server_pipe_path
-
-    //printf("Connect: Implement me pls\n");
-
     //Print server's specifications to stdout
     pretty_print_cloud_specs(num_servers, ram, disk, cpus);
     return 0; 
 }
-
 
 int cloudIst_disconnect(void){
     //verificar se chegou a haver connect
@@ -428,7 +423,7 @@ int cloudIst_list_vms() {
         return 1;
     }
 
-    // ler numero de vms
+    //ler numero de vms
     size_t num_vms;
     if(read_all(fd_resp_global, &num_vms, sizeof(num_vms)) != 1){
         return 1;
@@ -482,7 +477,6 @@ int cloudIst_list_vms() {
         return 1;
     }
 }
-
 
 int send_command(ParsedCommand *cmd) {
 

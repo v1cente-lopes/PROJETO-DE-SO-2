@@ -405,7 +405,7 @@ int handle_list(session *s, DataCenter *dc) {
     memcpy(resp + offset, &num_vms, sizeof(size_t));
     offset += sizeof(size_t);
 
-    // 2. Preencher apenas as VMs do próprio cliente
+    //Preencher apenas as VMs do próprio cliente
     for (size_t i = 0; i < dc->num_servers; i++) {
         for (size_t j = 0; j < dc->servers[i].num_hosted_vms; j++) {
             VM *vm = dc->servers[i].hosted_vms[j];
@@ -617,7 +617,7 @@ void *worker_thread(void *arg){
         pthread_mutex_lock(&buf_mutex);
         //há um lugar livre
         slots_used--;
-        //sinaliza free_slots p6ara acordar a anfitriã se estiver à espera
+        //sinaliza free_slots para acordar a anfitriã se estiver à espera
         pthread_cond_signal(&free_slots);
         pthread_mutex_unlock(&buf_mutex);
 
@@ -648,7 +648,7 @@ void sessions_submit(const RequestConnect *req) {
 }
 
 int sessions_init(size_t max_clients, DataCenter *dc) {
-    // criar o buffer com max_clients posições
+    //criar o buffer com max_clients posições
     buf_size = max_clients;
     buffer = malloc(max_clients * sizeof(RequestConnect));
     if (buffer == NULL) {
@@ -656,7 +656,7 @@ int sessions_init(size_t max_clients, DataCenter *dc) {
         return 1;
     }
 
-    // criar as max_clients trabalhadoras
+    //criar as max_clients trabalhadoras
     pthread_t *workers = malloc(max_clients * sizeof(pthread_t));
     if (workers == NULL) {
         perror("malloc workers");

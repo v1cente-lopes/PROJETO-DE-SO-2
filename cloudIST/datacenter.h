@@ -93,18 +93,6 @@ typedef struct DataCenter {
 } DataCenter;
 
 
-// Estrutura para controlar a fila partilhada de ficheiros entre as threads
-// typedef struct {
-//     char conf_files[MAX_CONF_FILES][MAX_STRING_SIZE];
-//     size_t num_conf_files;
-//     size_t current_index;
-//     const char *input_dir;
-//     DataCenter *dc;
-//     pthread_mutex_t *mutex;
-//     pthread_mutex_t queue_mutex;
-// } ThreadPoolQueue;
-
-
 /**
  * Initializes a Data Center.
  *
